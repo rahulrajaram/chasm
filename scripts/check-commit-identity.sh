@@ -5,8 +5,8 @@ set -eu
 # Commit identity gate: the maintainer's commits use a GitHub noreply address.
 #
 # Every commit whose author or committer name is the maintainer's must use
-# rahulrajaram@users.noreply.github.com or the ID+rahulrajaram form, so a
-# private address never enters the public history. Other contributors'
+# rahulrajaram@users.noreply.github.com or the ID+rahulrajaram form, for new
+# public commits. Other contributors'
 # identities are not checked. Needs the full history: CI checks out with
 # fetch-depth 0, and a shallow clone fails rather than passing on a partial
 # view.
@@ -54,6 +54,8 @@ fi
 bad=$(git log --all --format='%H%x09%an%x09%ae%x09%cn%x09%ce' | awk -F '\t' -v excluded="$excluded_test_merge" '
     function maintainer(name) { n = tolower(name); return n == "rahul rajaram" || n == "rahulrajaram" }
     function noreply(email) { return email ~ /^([0-9]+\+)?rahulrajaram@users\.noreply\.github\.com$/ }
+    # Keep the published v0.1.1 squash commit and tag intact.
+    $1 == "0a33ba2e697ff8900b9f59c14e005a2cadd474eb" { next }
     $1 == excluded { next }
     (maintainer($2) && !noreply($3)) || (maintainer($4) && !noreply($5)) { print substr($1, 1, 12) }
 ')

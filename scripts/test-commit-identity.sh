@@ -14,6 +14,22 @@ git -C "$REPO" init -q -b main
 git -C "$REPO" config user.name 'Rahul Rajaram'
 git -C "$REPO" config user.email 'rahulrajaram@users.noreply.github.com'
 
+# The released object passes, but a subsequent bad commit on it must fail.
+release=0a33ba2e697ff8900b9f59c14e005a2cadd474eb
+git -C "$REPO" fetch -q "$ROOT" "$release"
+git -C "$REPO" branch release-fixture "$release"
+GITHUB_EVENT_NAME=push "$GATE" >/dev/null
+bad_child=$(printf 'identity regression fixture\n' |
+    GIT_AUTHOR_EMAIL=untrusted@example.invalid git -C "$REPO" commit-tree \
+        "$release^{tree}" -p "$release")
+git -C "$REPO" branch invalid-child "$bad_child"
+if output=$(GITHUB_EVENT_NAME=push "$GATE" 2>&1); then
+    echo "test-commit-identity: release exception also accepted a bad descendant" >&2
+    exit 1
+fi
+printf '%s\n' "$output" | grep -Fx "  $(git -C "$REPO" rev-parse --short=12 "$bad_child")" >/dev/null
+git -C "$REPO" branch -D invalid-child >/dev/null
+
 printf 'base\n' >"$REPO/base.txt"
 git -C "$REPO" add base.txt
 git -C "$REPO" commit -q -m base
