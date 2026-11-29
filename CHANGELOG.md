@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - Unreleased
+
+### Bugs/Enhancements
+
+- Sandbox creation now checks available host memory before copying a new VM.
+  The check accounts for running sandboxes and uses the default memory budget
+  when the request omits one. The launcher checks capacity again before boot.
+- After a failed or interrupted create, the launcher attempts to remove only
+  the VM and workspace volume created by that launch. It preserves existing
+  volumes and same-name instances when ownership is uncertain, records cleanup
+  outcomes in the launch receipt, and preserves the exit status of handled signals.
+
 ## [0.1.0] - 2026-11-25
 
 First public release. chasm is a Go + POSIX sh host control plane for
