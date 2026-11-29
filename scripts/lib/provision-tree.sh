@@ -102,6 +102,7 @@ scripts/render-host-units.sh \
 scripts/render-incus-preseed.sh \
 scripts/test-audit-sandbox.sh \
 scripts/test-builder-address-claim.sh \
+scripts/test-commit-identity.sh \
 scripts/test-core-package-union.sh \
 scripts/test-firewall-helper.sh \
 scripts/test-guest-user-layer.sh \

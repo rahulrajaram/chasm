@@ -50,6 +50,9 @@ ensure_custom_filesystem_volume() {
             "$(metadata protected)=true" \
             "$(metadata scope)=$volume_scope" \
             "$(metadata owner)=$volume_owner"
+        if [ "$volume_scope" = workspace ]; then
+            created_workspace_volume=1
+        fi
     fi
 
     volume_info=$(incus storage volume show "$STORAGE_POOL" "$volume_name")
@@ -232,18 +235,41 @@ chmod 0600 "$receipt"
 
 completed=0
 created=0
+copy_attempted=0
+created_workspace_volume=0
 target_was_present=1
 on_exit() {
     status=$?
     trap - EXIT HUP INT TERM
     if [ "$status" -ne 0 ] && [ "$completed" -eq 0 ]; then
-        if [ "$created" -eq 1 ] && incus info "$VM_NAME" >/dev/null 2>&1 &&
-            [ "$(incus info "$VM_NAME" | awk '/^Status:/ {print $2}')" = RUNNING ]; then
-            if incus stop "$VM_NAME" --timeout 60; then
-                printf '%s\n' "failure_stop=graceful" >>"$receipt"
+        instance_removed=0
+        if [ "$created" -eq 1 ]; then
+            if incus info "$VM_NAME" >/dev/null 2>&1 &&
+                [ "$(incus info "$VM_NAME" | awk '/^Status:/ {print $2}')" = RUNNING ]; then
+                if incus stop "$VM_NAME" --timeout 60; then
+                    printf '%s\n' "failure_stop=graceful" >>"$receipt"
+                else
+                    incus stop "$VM_NAME" --force || :
+                    printf '%s\n' "failure_stop=forced" >>"$receipt"
+                fi
+            fi
+            if incus config set "$VM_NAME" security.protection.delete=false &&
+                incus delete "$VM_NAME" --force; then
+                instance_removed=1
+                printf '%s\n' "failure_instance=removed" >>"$receipt"
             else
-                incus stop "$VM_NAME" --force || status=1
-                printf '%s\n' "failure_stop=forced" >>"$receipt"
+                printf '%s\n' "failure_instance=cleanup_failed" >>"$receipt"
+            fi
+        elif [ "$copy_attempted" -eq 1 ]; then
+            printf '%s\n' "instance_unverified=1" >>"$receipt"
+        fi
+        if [ "$created_workspace_volume" -eq 1 ]; then
+            if [ "$instance_removed" -eq 1 ] && incus storage volume delete "$STORAGE_POOL" "$workspace_volume_name"; then
+                printf '%s\n' "failure_workspace_volume=removed" >>"$receipt"
+            elif [ "$instance_removed" -eq 1 ]; then
+                printf '%s\n' "failure_workspace_volume=cleanup_failed" >>"$receipt"
+            else
+                printf '%s\n' "failure_workspace_volume=preserved" >>"$receipt"
             fi
         fi
         printf '%s\n' "created=$created" "result=failed" "exit_status=$status" \
@@ -283,6 +309,7 @@ if ! incus info "$VM_NAME" >/dev/null 2>&1; then
 
     echo "launch: phase=copy template=$template_name vm=$VM_NAME"
     timing_mark clone begin
+    copy_attempted=1
     incus copy "$template_name" "$VM_NAME" --instance-only
     timing_mark clone end
     created=1

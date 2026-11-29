@@ -50,7 +50,7 @@ warranty, under the [MIT License](LICENSE).
 
 ## Project status
 
-- Version 0.1.0. This is pre-1.0 software: commands and configuration may
+- Version 0.1.1. This is pre-1.0 software: commands and configuration may
   change without notice.
 - One maintainer.
 - x86_64 only. Tested on Debian 13 (trixie), Ubuntu 26.04, Ubuntu 24.04,
