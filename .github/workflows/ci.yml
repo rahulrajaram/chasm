@@ -58,7 +58,13 @@ jobs:
         run: scripts/check-portability.sh
 
       - name: Commit identity gate
+        env:
+          CHASM_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHASM_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: scripts/check-commit-identity.sh
+
+      - name: Commit identity regression tests
+        run: scripts/test-commit-identity.sh
 
       - name: Zero-plugin core gate
         run: scripts/check-core-only.sh
