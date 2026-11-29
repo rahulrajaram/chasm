@@ -1,5 +1,7 @@
 <p><img src="docs/assets/logo.svg" width="96" height="96" alt="chasm logo"></p>
 
+[![Build status](https://github.com/rahulrajaram/chasm/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/rahulrajaram/chasm/actions/workflows/ci.yml?query=branch%3Amaster)
+
 # chasm
 
 Chasm runs persistent Linux VMs for long-running coding agents on your
