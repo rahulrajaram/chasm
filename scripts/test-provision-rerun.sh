@@ -1380,6 +1380,127 @@ grep -qx 'preserved_builder=trial-builder' "$WORK/builder-receipt" ||
 [ "$(wc -l < "$WORK/builder-deletions")" -eq 1 ] ||
     die "cleanup deleted more than the newly created unbooted builder"
 
+# The sandbox launcher removes only resources this invocation positively
+# created; an interrupted copy is recorded as unverified and kept intact.
+awk '/^ensure_custom_filesystem_volume\(\) \{/{copy=1} copy{print} copy && /^\}$/{exit}' \
+    "$ROOT/scripts/launch-sandbox-vm.sh" > "$WORK/launch-volume-helper.sh"
+awk '/^completed=0$/{copy=1} copy{print} copy && /^trap on_exit EXIT$/{exit}' \
+    "$ROOT/scripts/launch-sandbox-vm.sh" > "$WORK/launch-cleanup.sh"
+awk '/^trap on_exit EXIT$/{copy=1} copy{print} copy && /^trap .* TERM$/{exit}' \
+    "$ROOT/scripts/launch-sandbox-vm.sh" > "$WORK/launch-signals.sh"
+# These variables are consumed by the launcher functions sourced below.
+# shellcheck disable=SC2034
+run_launch_cleanup() (
+    VM_NAME=trial-sandbox
+    STORAGE_POOL=trial-pool
+    workspace_volume_name=trial-workspace
+    receipt=$WORK/launch-receipt
+    : > "$receipt"
+    printf '%s\n' "$4" > "$WORK/launch-volume-state"
+    incus() {
+        case "$*" in
+            'storage volume show trial-pool trial-workspace')
+                case "$(cat "$WORK/launch-volume-state")" in
+                    create_workspace|fail_protection)
+                        [ -e "$WORK/launch-created-volume" ] || return 1
+                        ;;
+                esac
+                printf 'type: custom\ncontent_type: filesystem\n'
+                ;;
+            'storage volume create trial-pool trial-workspace'*) : > "$WORK/launch-created-volume" ;;
+            'storage volume get trial-pool trial-workspace user.chasm.protected') printf true ;;
+            'storage volume get trial-pool trial-workspace user.chasm.scope') printf workspace ;;
+            'storage volume get trial-pool trial-workspace user.chasm.owner') printf trial-sandbox ;;
+            'info trial-sandbox') printf 'Status: STOPPED\n' ;;
+            'config set trial-sandbox security.protection.delete=false')
+                [ "$(cat "$WORK/launch-volume-state")" != fail_protection ]
+                ;;
+            'delete trial-sandbox --force') echo instance >> "$WORK/launch-deletions" ;;
+            'storage volume delete trial-pool trial-workspace') echo workspace >> "$WORK/launch-deletions" ;;
+            *) return 99 ;;
+        esac
+    }
+    metadata() { printf 'user.chasm.%s' "$1"; }
+    . "$WORK/launch-cleanup.sh"
+    created_workspace_volume=$1
+    created=$2
+    copy_attempted=$3
+    completed=0
+    target_was_present=0
+    . "$WORK/launch-volume-helper.sh"
+    case "$4" in
+      create_workspace|fail_protection)
+        ensure_custom_filesystem_volume trial-workspace workspace trial-sandbox
+        [ "$created_workspace_volume" = 1 ] || die "new workspace volume was not marked owned"
+        ;;
+    esac
+    exit 7
+)
+rm -f "$WORK/launch-deletions" "$WORK/launch-created-volume"
+status=0
+run_launch_cleanup 0 1 0 create_workspace || status=$?
+[ "$status" = 7 ] || die "created sandbox cleanup changed failure status"
+grep -qx 'failure_instance=removed' "$WORK/launch-receipt" || die "created sandbox was not recorded as removed"
+grep -qx 'failure_workspace_volume=removed' "$WORK/launch-receipt" || die "created workspace volume was not recorded as removed"
+[ "$(cat "$WORK/launch-deletions")" = "instance
+workspace" ] || die "owned sandbox resources were not removed in dependency order"
+rm -f "$WORK/launch-deletions" "$WORK/launch-created-volume"
+status=0
+run_launch_cleanup 0 0 1 preexisting || status=$?
+[ "$status" = 7 ] || die "uncertain copy cleanup changed failure status"
+grep -qx 'instance_unverified=1' "$WORK/launch-receipt" || die "uncertain copy was not recorded"
+[ ! -e "$WORK/launch-deletions" ] || die "uncertain copy instance was deleted"
+run_launch_cleanup 0 1 0 preexisting || status=$?
+[ "$(cat "$WORK/launch-deletions")" = instance ] || die "pre-existing workspace volume was deleted"
+rm -f "$WORK/launch-deletions" "$WORK/launch-created-volume"
+status=0
+run_launch_cleanup 0 1 0 fail_protection || status=$?
+grep -qx 'failure_instance=cleanup_failed' "$WORK/launch-receipt" || die "protected clone cleanup failure was not recorded"
+grep -qx 'failure_workspace_volume=preserved' "$WORK/launch-receipt" || die "workspace volume was removed while its instance remained"
+[ ! -e "$WORK/launch-deletions" ] || die "launcher deleted a clone before clearing delete protection"
+status=0
+sh -ec '
+    receipt=$2
+    VM_NAME=trial-sandbox
+    . "$1"
+    . "$3"
+    copy_attempted=1
+    kill -TERM "$$"
+    exit 99
+' sh "$WORK/launch-cleanup.sh" "$WORK/launch-signal-receipt" "$WORK/launch-signals.sh" || status=$?
+[ "$status" = 143 ] || die "sandbox launcher cleanup changed the TERM exit status"
+grep -qx 'exit_status=143' "$WORK/launch-signal-receipt" || die "sandbox launcher did not record TERM status"
+grep -qx 'instance_unverified=1' "$WORK/launch-signal-receipt" || die "TERM during copy was not recorded as unverified"
+rm -f "$WORK/launch-deletions"
+status=0
+sh -ec '
+    receipt=$2
+    VM_NAME=trial-sandbox
+    STORAGE_POOL=trial-pool
+    workspace_volume_name=trial-workspace
+    . "$1"
+    . "$3"
+    created=1
+    created_workspace_volume=1
+    launch_work=$4
+    incus() {
+        case "$*" in
+            "info trial-sandbox") echo "Status: STOPPED" ;;
+            "config set trial-sandbox security.protection.delete=false") : ;;
+            "delete trial-sandbox --force") echo instance >> "$launch_work/launch-deletions" ;;
+            "storage volume delete trial-pool trial-workspace") echo workspace >> "$launch_work/launch-deletions" ;;
+            *) return 99 ;;
+        esac
+    }
+    kill -TERM "$$"
+    exit 99
+' sh "$WORK/launch-cleanup.sh" "$WORK/launch-created-signal-receipt" "$WORK/launch-signals.sh" "$WORK" || status=$?
+[ "$status" = 143 ] || die "created sandbox signal cleanup changed the TERM exit status"
+grep -qx 'failure_instance=removed' "$WORK/launch-created-signal-receipt" || die "TERM did not remove the invocation-owned sandbox"
+grep -qx 'failure_workspace_volume=removed' "$WORK/launch-created-signal-receipt" || die "TERM did not remove the invocation-owned workspace volume"
+[ "$(cat "$WORK/launch-deletions")" = "instance
+workspace" ] || die "TERM cleanup did not remove owned resources in dependency order"
+
 status=0
 receipt=$WORK/interrupted-builder-receipt
 sh -ec '

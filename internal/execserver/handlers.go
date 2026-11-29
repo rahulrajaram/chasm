@@ -606,6 +606,14 @@ func admitSandboxStart(instance string, summaries []incusInstanceSummary) (strin
 }
 
 func admitSandboxStartWith(instance string, summaries []incusInstanceSummary, memTotalMiB int64) (string, error) {
+	return admitSandboxWith(instance, summaries, memTotalMiB, 0, false)
+}
+
+func admitSandboxCreateWith(instance string, summaries []incusInstanceSummary, memTotalMiB int64, requestedBudget int64) (string, error) {
+	return admitSandboxWith(instance, summaries, memTotalMiB, requestedBudget, true)
+}
+
+func admitSandboxWith(instance string, summaries []incusInstanceSummary, memTotalMiB int64, newTargetBudget int64, allowMissingTarget bool) (string, error) {
 	if !protocol.ValidSandboxInstance(instance) {
 		return "", protoError("invalid_instance", "instance is not permitted")
 	}
@@ -651,7 +659,10 @@ func admitSandboxStartWith(instance string, summaries []incusInstanceSummary, me
 		runningBudgets += budget
 	}
 	if status == "" {
-		return "", protoError("invalid_state", "sandbox instance does not exist")
+		if !allowMissingTarget {
+			return "", protoError("invalid_state", "sandbox instance does not exist")
+		}
+		targetBudget = newTargetBudget
 	}
 	cap := memTotalMiB - reserve
 	if runningBudgets+targetBudget > cap {

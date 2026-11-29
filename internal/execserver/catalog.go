@@ -37,6 +37,12 @@ const (
 	sharedPath         = "/shared"
 )
 
+var (
+	createSandboxInventoryReader func() ([]incusInstanceSummary, error)
+	createSandboxMemoryReader    func() (int64, int64, int64, error)
+	createSandboxLauncher        func(string, bool, int64, lifecycleTimings) error
+)
+
 type catalogEntry struct {
 	Path string `json:"path"`
 	Type string `json:"type"`
@@ -602,14 +608,20 @@ func createSandbox(instance string, requestedBudget int64, requestedCPU int64, t
 	// Idiom 4: commit only what the host can back. The explicit memory
 	// budget is refused up front when it exceeds this host's cap — host
 	// memory minus host_reserve_mib — naming the cap's source.
+	preflightMemTotalMiB := int64(0)
 	if requestedBudget != 0 {
-		cap, memTotal, reserve, capErr := hostMemoryCapMiB()
+		memoryReader := createSandboxMemoryReader
+		if memoryReader == nil {
+			memoryReader = hostMemoryCapMiB
+		}
+		cap, memTotal, reserve, capErr := memoryReader()
 		if capErr != nil {
 			return nil, capErr
 		}
 		if err := hostCapRefusalError(requestedBudget, cap, memTotal, reserve); err != nil {
 			return nil, err
 		}
+		preflightMemTotalMiB = memTotal
 	}
 	// The CPU budget's cap is the host CPU count, named in the refusal.
 	if requestedCPU != 0 {
@@ -617,12 +629,18 @@ func createSandbox(instance string, requestedBudget int64, requestedCPU int64, t
 			return nil, err
 		}
 	}
-	summaries, err := listInstanceStatuses()
+	inventoryReader := createSandboxInventoryReader
+	if inventoryReader == nil {
+		inventoryReader = listInstanceStatuses
+	}
+	summaries, err := inventoryReader()
 	if err != nil {
 		return nil, err
 	}
+	existing := false
 	for _, summary := range summaries {
 		if summary.Name == instance {
+			existing = true
 			if err := requireManagedSandbox(instance); err != nil {
 				return nil, err
 			}
@@ -695,12 +713,37 @@ func createSandbox(instance string, requestedBudget int64, requestedCPU int64, t
 			return result, err
 		}
 	}
+	if !existing {
+		memTotal := preflightMemTotalMiB
+		if memTotal == 0 {
+			memoryReader := createSandboxMemoryReader
+			if memoryReader == nil {
+				memoryReader = hostMemoryCapMiB
+			}
+			_, readMemTotal, _, capErr := memoryReader()
+			if capErr != nil {
+				return nil, capErr
+			}
+			memTotal = readMemTotal
+		}
+		budget := requestedBudget
+		if budget == 0 {
+			budget = protocol.DefaultSandboxBudgetMemoryMiB
+		}
+		if _, err := admitSandboxCreateWith(instance, summaries, memTotal, budget); err != nil {
+			return nil, err
+		}
+	}
 	// Inventory proved this name absent. A deleted incarnation may have
 	// left timing files if teardown was interrupted before cleanup.
 	if err := removeLifecycleObservations(lifecycleRoot(), 0, instance); err != nil {
 		return nil, protoError("operation_failed", "observations for the previous sandbox could not be cleared")
 	}
-	if err := runLauncherWithBudget(instance, true, requestedBudget, timings); err != nil {
+	launcher := createSandboxLauncher
+	if launcher == nil {
+		launcher = runLauncherWithBudget
+	}
+	if err := launcher(instance, true, requestedBudget, timings); err != nil {
 		return nil, err
 	}
 	budget := requestedBudget
